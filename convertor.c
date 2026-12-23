@@ -27,13 +27,7 @@ typedef struct{
 
 char *newpath;
 const char *path;
-const char ascii_map[10] = {' ', '.', ':', '-', '=', '+', '*', '#', '%', '@'};
-//const char ascii_map[10] = {'@', '%', '#', '*', '+', '=', '-', ':', '.', ' '};
-//const char ascii_map[12] = {' ', '.', ':', '-', '=', '+', '*', '&', '8', '#', '%', '@'};
-//const char ascii_map[12] = {' ', '.', ',', ':', ';', '-', '=', '+', '*', '#', '%', '@'};
-//const char ascii_map[24] = {' ', '.', '`', ',', ':', ';', '~', '-', '_', '+', '=', 'i', '!', 'l', 'I', '?', '/', '|', '(', '1', '*', '#', '%', '@'};
-//const char ascii_map[24] = {'@', '%', '#', '*', '1', '(', '|', '/', '?', 'I', 'l', '!', 'i', '=', '+', '_', '-', '~', ';', ':', ',', '`', '.', ' '};
-
+const char ascii_map[] = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
 
 AsciiCell *ascii_sequence;
 
@@ -43,13 +37,39 @@ unsigned char *font_buffer;
 
 // Initialize font struct variables for dimensions
 stbtt_fontinfo font;
-int ascent, descent, lineGap, advance, leftBearing;
-float scale, baseline, lineHeight, advance_px;
+int ascent, descent, lineGap, advance, leftBearing, baseline, lineHeight, advance_px;
+float scale;
 
 int invert = 0;
-int background = 0;
+int background = 25;
 int idk = -1;
 int map_size;
+
+
+double srgb_to_linear(unsigned char value)
+{
+    double c = value / 255.0;
+
+    if (c <= 0.04045)
+        return c / 12.92;
+
+    return pow((c + 0.055) / 1.055, 2.4);
+}
+
+double linear_to_srgb(double value)
+{
+    if (value < 0.0) value = 0.0;
+    if (value > 1.0) value = 1.0;
+
+    double c;
+
+    if (value <= 0.0031308)
+        c = 12.92 * value;
+    else
+        c = 1.055 * pow(value, 1.0 / 2.4) - 0.055;
+
+    return round(c * 255.0);
+}
 
 char* get_path(){
     int capacity = 16;
@@ -92,69 +112,93 @@ void convert_to_ascii(){
         return;
     }
 
-    //image_section_x = (int)ceil((double)width / 100);
-    //image_section_y = (int)ceil((double)height / (lineHeight / 2.0));
-    image_section_x = (width < 360) ? width : 360;
-    image_section_y = (int)ceil(image_section_x * ((double)height/width) * (advance_px/lineHeight));
+    image_section_x = (width < 180) ? width : 180;
+    image_section_y = (int)round(image_section_x * ((double)height/width) * ((double)advance_px/lineHeight));
 
-    ascii_sequence = calloc((size_t)image_section_x * image_section_y + 1, sizeof(AsciiCell));
+    ascii_sequence = calloc((size_t)image_section_x * image_section_y, sizeof(AsciiCell));
     if (ascii_sequence == NULL){
         stbi_image_free(image);
         return;
     }
+    double pixels_in_each_section_x = (double)width / image_section_x;
+    double pixels_in_each_section_y = (double)height / image_section_y;
 
     //converts image to grayscale and then to ascii character using brightess map set by the user or me :)
     for (int row = 0; row < image_section_y; row++) {
+
+        int y0 = (int)((row + 0.25) * pixels_in_each_section_y);
+        int y1 = (int)((row + 0.75) * pixels_in_each_section_y);
+
         for (int col = 0; col < image_section_x; col++) {
-                
-            int x0 = (int)floor(col * ((double)width / image_section_x));
-            int x1 = (int)floor((col + 1) * ((double)width / image_section_x));
+            
+            int x0 = (int)((col + 0.25) * pixels_in_each_section_x);
+            int x1 = (int)((col + 0.75) * pixels_in_each_section_x);
 
-            int y0 = (int)floor(row * ((double)height / image_section_y));
-            int y1 = (int)floor((row + 1) * ((double)height / image_section_y));
-
-            int red = 0;
-            int green = 0;
-            int blue = 0;
+            double red = 0;
+            double green = 0;
+            double blue = 0;
             int count = 0;
 
             for (int j = y0; j < y1 && j < height; j++) {
-                for (int k = x0; k < x1 && k < width; k++) {
+                for (int k = x0; k < x1 && k < width; k++, count++) {
                     int index = (j * width + k) * 3;
-                    red += image[index];
-                    green += image[index + 1];
-                    blue += image[index + 2];
-                    count++;
+                    red += srgb_to_linear(image[index]);
+                    green += srgb_to_linear(image[index + 1]);
+                    blue += srgb_to_linear(image[index + 2]);
                 }
             }
+            
+            if (count == 0) {
+                int cx = (int)((col + 0.5) * pixels_in_each_section_x);
+                int cy = (int)((row + 0.5) * pixels_in_each_section_y);
+                if (cx >= width) cx = width - 1;
+                if (cy >= height) cy = height - 1;
 
-            uint8_t avg_r = red/count;
-            uint8_t avg_g = green/count;
-            uint8_t avg_b = blue/count;
+
+                int index = (y0 * width + x0) * 3;
+                red += srgb_to_linear(image[index]);
+                green += srgb_to_linear(image[index + 1]);
+                blue += srgb_to_linear(image[index + 2]);
+                count = 1;
+            }
+
+
+            double avg_r = red/count;
+            double avg_g = green/count;
+            double avg_b = blue/count;
 
             // Calculate perceived luminance from the cell's average RGB
-            int lum = (299 * avg_r + 587 * avg_g + 114 * avg_b) / 1000;
-            int map_idx = (lum * map_size) / 256;
-            if (map_idx >= map_size) map_idx = map_size - 1;
+            //double lum = linear_to_srgb(((2126 * avg_r) + (7152 * avg_g) + (722 * avg_b)) / 10000);
+            double lum = linear_to_srgb((avg_r + avg_g + avg_b) / 3.0);
+            int map_idx;
+            if (lum < 20){
+                map_idx = 0;
+            }
+            else {
+                map_idx = round((lum * (map_size - 1)) / 256);
+            }
             
-            AsciiCell *cell = &ascii_sequence[row * image_section_x + col];
+            AsciiCell *cell = &ascii_sequence[(row * image_section_x) + col];
             cell->char_indx = (uint8_t)map_idx;
-            cell->r = avg_r;
-            cell->g = avg_g;
-            cell->b = avg_b;
+            cell->r = (uint8_t)linear_to_srgb(avg_r);
+            cell->g = (uint8_t)linear_to_srgb(avg_g);
+            cell->b = (uint8_t)linear_to_srgb(avg_b);
         }
     }
 
     //remove the name of image from the original image path and add /grayscale.format at the end
-    newpath = malloc(strlen(path) + strlen("/v2.jpg") + 1);
+    newpath = malloc(strlen(path) + strlen("/v2.png") + 1);
     strcpy(newpath, path);
     char *pos = strrchr(newpath, '/');
     if (pos != NULL){
         *pos = '\0';
+        strcat(newpath, "/v2.png");
     }
-    strcat(newpath, "/v2.jpg");
+    else{
+        strcat(newpath, "v2.png");
+    }
     
-        FILE *fp = fopen("idk.txt", "w");
+    FILE *fp = fopen("idk.txt", "w");
     if (!fp) {
         perror("Failed to open file");
         return;
@@ -173,8 +217,7 @@ void convert_to_ascii(){
     stbi_image_free(image);
 }
 
-void convert_to_image(void)
-{
+void convert_to_image(void){
     int output_height = (int)ceilf(lineHeight * image_section_y);
     int output_width = (int)ceilf(advance_px * image_section_x);
 
@@ -185,21 +228,26 @@ void convert_to_image(void)
         free(font_buffer);
         return;
     }
-    memset(ascii_image, background, (size_t)output_height * output_width * 3);
+    //memset(ascii_image, background, (size_t)output_height * output_width * 3);
+
+    for(int x = 0; x < output_height; x++){
+        for(int y = 0; y < output_width; y++){
+            int idkx = (x * output_width + y) * 3;
+            ascii_image[idkx] = (uint8_t)7;
+            ascii_image[idkx + 1] = (uint8_t)18;
+            ascii_image[idkx + 2] = (uint8_t)15;
+        }
+    }
 
     // caches the glyphs of ramp/ascii_map
-    CachedGlyph cache[10];
+    CachedGlyph cache[strlen(ascii_map) - 1];
     for (int m = 0; m < map_size; m++) {
-        cache[m].bitmap = stbtt_GetCodepointBitmap(
-            &font, scale, scale, (unsigned char)ascii_map[m],
-            &cache[m].bitmap_width, &cache[m].bitmap_height,
-            &cache[m].x_offset, &cache[m].y_offset
-        );
+        cache[m].bitmap = stbtt_GetCodepointBitmap( &font, scale, scale, (unsigned char)ascii_map[m], &cache[m].bitmap_width, &cache[m].bitmap_height, &cache[m].x_offset, &cache[m].y_offset);
     }
 
 
     //loop through the ascii sequence , create an image with rendered glyphs of those ascii characters.
-    float pos_x = 0;
+    int pos_x = 0;
     for (int i = 0; i < image_section_y; i++) {
         for (int j = 0; j < image_section_x; j++, pos_x += advance_px) {
             AsciiCell cell = ascii_sequence[i * image_section_x + j];
@@ -207,11 +255,8 @@ void convert_to_image(void)
             
             if (g.bitmap == NULL || g.bitmap_width == 0 || g.bitmap_height == 0) continue;
 
-            //stbtt_GetCodepointHMetrics(&font, ascii_map[cell.char_indx], &advance, &leftBearing);
-            //advance_px = advance * scale;
-
-            int glyph_x = (int)roundf(pos_x) + g.x_offset;
-            int glyph_y = (int)roundf(baseline) + g.y_offset;
+            int glyph_x = pos_x + g.x_offset;
+            int glyph_y = baseline + g.y_offset;
 
             for (int y = 0; y < g.bitmap_height; y++) {
                 for (int x = 0; x < g.bitmap_width; x++) {
@@ -219,10 +264,12 @@ void convert_to_image(void)
                     int dest_y = glyph_y + y;
                     if (dest_x >= 0 && dest_x < output_width && dest_y >= 0 && dest_y < output_height) {
                         int image_index = (dest_y * output_width + dest_x) * 3;
-                        int pixel_color = g.bitmap[y * g.bitmap_width + x];
-                        ascii_image[image_index + 0] = (cell.r * pixel_color) / 255;
-                        ascii_image[image_index + 1] = (cell.g * pixel_color) / 255;
-                        ascii_image[image_index + 2] = (cell.b * pixel_color) / 255;
+                        uint8_t pixel_color = g.bitmap[y * g.bitmap_width + x];
+                        if (pixel_color == 0) continue;
+
+                        ascii_image[image_index + 0] = (uint8_t) ((cell.r * pixel_color) / 255);
+                        ascii_image[image_index + 1] = (uint8_t) ((cell.g * pixel_color) / 255);
+                        ascii_image[image_index + 2] = (uint8_t) ((cell.b * pixel_color) / 255);
                     }
                 }
             }
@@ -231,7 +278,7 @@ void convert_to_image(void)
         pos_x = 0;
     }
 
-    //Free the 12 cached bitmaps
+    //Free cached bitmaps
     for (int m = 0; m < map_size; m++) {
         if (cache[m].bitmap != NULL) {
             stbtt_FreeBitmap(cache[m].bitmap, NULL);
@@ -239,15 +286,15 @@ void convert_to_image(void)
     }
 
     // save the new image in newpath.
-    stbi_write_jpg(newpath, output_width, output_height, 3, ascii_image, 95);
-
+    //stbi_write_jpg(newpath, output_width, output_height, 3, ascii_image, 95);
+    stbi_write_png(newpath, output_width, output_height, 3, ascii_image, output_width * 3);
     free(font_buffer);
     free(ascii_image);
 }
 
 void load_font(){
         // Load font file
-    FILE *font_file = fopen("/usr/share/fonts/google-noto-vf/NotoSansMono[wght].ttf", "rb");
+    FILE *font_file = fopen("/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono-Bold.ttf", "rb");
 
     if (!font_file) {
         perror("Font");
@@ -288,26 +335,20 @@ void get_font_dimensions(){
     //ascent represents distance form the baseline above, and descent represents distance below. line gap represents the additional distance between two lines.
     stbtt_GetFontVMetrics(&font, &ascent, &descent, &lineGap);
 
-    scale = stbtt_ScaleForPixelHeight(&font, 48);
-    baseline = ascent * scale;
-    lineHeight = (ascent - descent + lineGap) * scale;
+    scale = stbtt_ScaleForPixelHeight(&font, 32);
+    baseline = (int)round(ascent * scale);
+    lineHeight = (int)round((ascent - descent) * scale);
 
     stbtt_GetCodepointHMetrics(&font, '@', &advance, &leftBearing);
-    advance_px = advance * scale;
+    advance_px = (int)round(advance * scale);
 }
 
 int main(){
     path = get_path();
     load_font();
     get_font_dimensions();
-    map_size = sizeof(ascii_map);
+    map_size = strlen(ascii_map);
     convert_to_ascii();
-
-    if (invert) {
-        background = 255;
-        idk = 1;
-    }
-
     convert_to_image();
     free(newpath);
     free(ascii_sequence);
