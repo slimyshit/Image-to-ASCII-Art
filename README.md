@@ -32,9 +32,9 @@ Written in C, the project features two rendering implementations:
 </p>
 
 <p align="center">
-  <img src="assets/original.jpg" width="45%" alt="Original input image">
+  <img src="assets/original.jpg" width="100%" alt="Original input image">
   &nbsp;&nbsp;
-  <img src="assets/ascii_output.png" width="45%" alt="Generated ASCII image (300 characters)">
+  <img src="assets/ascii_output.png" width="100%" alt="Generated ASCII image (300 characters)">
 </p>
 
 ## Features
