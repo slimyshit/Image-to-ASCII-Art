@@ -106,42 +106,29 @@ __kernel void ascii_to_image(__global AsciiCell *ascii_sequence, __global uchar 
 
     if (pixels_x >= output_width || pixels_y >= output_height) return;
 
-    ulong image_indx = ((ulong)pixels_y * (ulong)output_width + (ulong)pixels_x) * 3UL;
-
-    float r = 7.0f;
-    float g_col = 18.0f;
-    float b = 15.0f;
-
     int horizontal_section = pixels_x / advance_px;
     int vertical_section   = pixels_y / lineHeight;
 
-    for (int ny = vertical_section - 1; ny <= vertical_section + 1; ny++) {
-        if (ny < 0 || ny >= sections_y) continue;
-        for (int nx = horizontal_section - 1; nx <= horizontal_section + 1; nx++) {
-            if (nx < 0 || nx >= sections_x) continue;
+    ulong image_indx = ((ulong)pixels_y * (ulong)output_width + (ulong)pixels_x) * 3UL; 
+    output[image_indx + 0] = (uchar)7 ;
+    output[image_indx + 1] = (uchar)18 ;
+    output[image_indx + 2] = (uchar)15 ;
 
-            AsciiCell cell = ascii_sequence[(ulong)ny * (ulong)sections_x + (ulong)nx];
-            GpuGlyphMeta g = cache_meta[cell.char_indx];
+    AsciiCell cell = ascii_sequence[(vertical_section * sections_x) + horizontal_section];
+    GpuGlyphMeta g = cache_meta[cell.char_indx];
 
-            int bitmap_indx_x = pixels_x - (nx * advance_px) - g.x_offset;
-            int bitmap_indx_y = pixels_y - (ny * lineHeight + baseline) - g.y_offset;
+    int start_x = pixels_x - (horizontal_section * advance_px);
+    int start_y = pixels_y - (vertical_section * lineHeight);
 
-            if (bitmap_indx_x < 0 || bitmap_indx_x >= g.bitmap_width ||
-                bitmap_indx_y < 0 || bitmap_indx_y >= g.bitmap_height)
-                continue;
+    int bitmap_x = start_x - g.x_offset;
+    int bitmap_y = start_y - baseline - g.y_offset; 
 
-            ulong cache_idx = (ulong)g.bitmap_offset + (ulong)bitmap_indx_y * (ulong)g.bitmap_width + (ulong)bitmap_indx_x;
-            uchar pixel_color = cache[cache_idx];
-            if (pixel_color == 0) continue;
-
-            float alpha = (float)pixel_color / 255.0f;
-            r     = (cell.r * alpha) + (r     * (1.0f - alpha));
-            g_col = (cell.g * alpha) + (g_col * (1.0f - alpha));
-            b     = (cell.b * alpha) + (b     * (1.0f - alpha));
-        }
+    if (bitmap_x >= 0 && bitmap_x < g.bitmap_width && bitmap_y >= 0 && bitmap_y < g.bitmap_height)
+    {
+        uchar pixel_color = cache[g.bitmap_offset + (bitmap_y * g.bitmap_width + bitmap_x)];
+        float alpha = (float)pixel_color / 255.0f;
+        output[image_indx + 0] = (uchar) (((cell.r * alpha) + (7  * (1.0f - alpha))));
+        output[image_indx + 1] = (uchar) (((cell.g * alpha) + (18 * (1.0f - alpha))));
+        output[image_indx + 2] = (uchar) (((cell.b * alpha) + (15 * (1.0f - alpha))));
     }
-
-    output[image_indx + 0] = (uchar)clamp(r     + 0.5f, 0.0f, 255.0f);
-    output[image_indx + 1] = (uchar)clamp(g_col + 0.5f, 0.0f, 255.0f);
-    output[image_indx + 2] = (uchar)clamp(b     + 0.5f, 0.0f, 255.0f);
 }

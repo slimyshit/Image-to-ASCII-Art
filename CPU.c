@@ -189,7 +189,6 @@ int CPU(char *source){
     //image to ascii
     convert_to_ascii();
 
-    get_new_path(path);
 
     // get output image width and height.
     int output_height = (int)round(lineHeight * image_section_y);
@@ -207,7 +206,7 @@ int CPU(char *source){
     
     //save
     write_in_txt(ramp, ascii_sequence, image_section_x, image_section_y);
-    save_as_png(path, output_width, output_height, ascii_image);
+    save_as_png((const char* )get_new_path(path), output_width, output_height, ascii_image);
 
     //free memory
     free_cache(cache, map_size);

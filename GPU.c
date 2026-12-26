@@ -517,11 +517,11 @@ int GPU(char *source){
     if (Enqueue_Kernel() != SUCCESS) goto cleanup;
     if (Read_Output() != SUCCESS) goto cleanup;
 
-    get_new_path(source);
+    const char *new_path = get_new_path(source);
 
     if (read_sequece() != SUCCESS) goto cleanup;
 
-    save_as_png((char const *)source, output_width, output_height, final_image);
+    save_as_png(new_path, output_width, output_height, final_image);
     write_in_txt(ramp, sequence, image_horizontal_sections, image_vertical_sections);
 
     status = SUCCESS;

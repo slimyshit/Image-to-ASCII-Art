@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <math.h>
 #include <string.h>
 #define STB_IMAGE_IMPLEMENTATION
@@ -99,13 +100,42 @@ void cache_ramp(const char *ramp, CachedGlyph **destination, stbtt_fontinfo font
     *destination = cache;
 }
 
-void get_new_path(char *path){
-    //remove the name of image from the original image path and add /v2.format at the end
-    char *pos = strrchr(path, '/');
-    if (pos != NULL){
-        *pos = '\0';
-        strcat(path, "/v2.png");
+char *get_new_path(const char *path)
+{
+    const char *forward = strrchr(path, '/');
+    const char *backward = strrchr(path, '\\');
+
+    const char *separator = forward;
+
+    if (backward != NULL && (separator == NULL || backward > separator))
+        separator = backward;
+
+    size_t directory_length = separator ? (size_t)(separator - path) + 1 : 0;
+
+    size_t allocation_size = directory_length + 64;
+    char *new_path = malloc(allocation_size);
+
+    if (new_path == NULL)
+        return NULL;
+
+    unsigned int counter = 1;
+
+    while (1)
+    {
+        snprintf(new_path, allocation_size,
+                 "%.*simagetoascii%u.png",
+                 (int)directory_length, path, counter);
+
+        FILE *file = fopen(new_path, "rb");
+
+        if (file == NULL)
+            break;
+
+        fclose(file);
+        counter++;
     }
+
+    return new_path;
 }
 
 void free_cache(CachedGlyph *Source, int ramp_size){
