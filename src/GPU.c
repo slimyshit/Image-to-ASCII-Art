@@ -54,6 +54,7 @@ int output_width;
 
 int Initialize_OpenCL(){
     cl_uint platform_count;
+    cl_int status;
     if ((clGetPlatformIDs(0, NULL, &platform_count)) != CL_SUCCESS || platform_count == 0){
         printf("No platform available\n");
         return 1;
@@ -65,7 +66,7 @@ int Initialize_OpenCL(){
         return 1;
     }
 
-    cl_platform_id chosen_platform;
+    cl_platform_id chosen_platform = NULL;
 
     for (int i = 0; i < (int)platform_count; i++){
         cl_int status = clGetDeviceIDs(platforms[i], CL_DEVICE_TYPE_GPU, 0, NULL, &device_count);
@@ -73,7 +74,17 @@ int Initialize_OpenCL(){
         if (status != CL_SUCCESS || device_count == 0) continue;
 
         devices = malloc(sizeof(cl_device_id) * device_count);
-        clGetDeviceIDs(platforms[i], CL_DEVICE_TYPE_GPU, device_count, devices, NULL);
+        if(devices == NULL) {
+            printf("Failed to allocate memory for devices in Initialize_OpenCL\n");
+            return 1;
+        }
+
+        status = clGetDeviceIDs(platforms[i], CL_DEVICE_TYPE_GPU, device_count, devices, NULL);
+        if (status != CL_SUCCESS) {
+            printf("faield to get Device IDs in Initialize_OpenCL\n");
+            return 1;
+        }
+
         chosen_platform = platforms[i];
         
         break;
@@ -86,10 +97,15 @@ int Initialize_OpenCL(){
     else {
         printf("GPU detected, continuing with GPU conversion\n");
     }
-        
-    cl_int status;
-    cl_context_properties properties[] = {CL_CONTEXT_PLATFORM, (cl_context_properties)chosen_platform, 0};
-    context = clCreateContext(properties, 1, &devices[0], NULL, NULL, &status);
+
+    if (chosen_platform != NULL){
+        cl_context_properties properties[] = {CL_CONTEXT_PLATFORM, (cl_context_properties)chosen_platform, 0};
+        context = clCreateContext(properties, 1, &devices[0], NULL, NULL, &status);
+    }
+    else {
+        printf("chosen_platform is NULL");
+        return 1;
+    }
 
     if (status != CL_SUCCESS){
         printf("Failed to create context\n");
@@ -189,7 +205,7 @@ int initialise_ascii_map(){
 }
 
 int read_kernel_file(){
-    FILE *file = fopen("kernel.cl", "rb");
+    FILE *file = fopen("src/kernel.cl", "rb");
 
     if (!file){
         printf("Failed to open kernel.cl\n");
@@ -472,7 +488,6 @@ void cleanup_opencl() {
     free(font_buffer);
     free(final_image);
 }
-
 
 int GPU(char *source){
     int status = 1;
