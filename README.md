@@ -131,39 +131,37 @@ On Windows, use `image-to-ascii.exe` instead of `./image-to-ascii`.
 
 The second argument determines which rendering implementation is used. GPU rendering requires a compatible OpenCL device and runtime.
 
-The output is stored in the same directory with name  `imagetoascii(count).png`
+The output is stored in the same directory as input image under the name  `imagetoascii(count).png`
 
 ## Project Structure
 
 ```text
 .
 ├── src/
-│   ├── main.c
-│   ├── CPU.c
-│   ├── GPU.c
+│   └── main.c
+│   └── CPU.c
+│   └── GPU.c
 │   └── kernel.cl
+|   └── common.c
 │
 ├── include/
 │   └── common.h
+|   └── GPU.h
+|   └── CPU.h
 │
 ├── assets/
-│   ├── original.png
+│   └── original.jpg
 │   └── ascii_output.png
+|
+├── external/
+|   └── stb_image.h
+|   └── stb_image_write.h
+|   └── stb_truetype.h
 │
-├── Makefile
-└── README.md
+├── LICENSE
+├── README.md
+├── build.sh
 ```
-
-## Technologies
-
-| Technology | Purpose |
-|:---|:---|
-| C | Core implementation |
-| OpenCL | GPU computation |
-| stb_image | Image loading |
-| stb_image_write | Image output |
-| stb_truetype | Font handling |
-
 
 ## License
 
