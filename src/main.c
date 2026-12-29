@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include "CPU.h"
 #include "GPU.h"
 
@@ -11,18 +12,24 @@ int main(int argc, char *argv[]){
     }
 
     char *path = argv[1];
-    int status = check_for_devices();
-    
-    if (status != SUCCESS){
-        status = CPU(path);
-        if (status != SUCCESS){
-            printf("Failed");
+    int gpu = 0;
+
+    if (argc > 2) {
+        if (atoi(argv[2]) == 1 || atoi(argv[2]) == 0) gpu = atoi(argv[2]);
+    }
+
+    if (gpu){
+        if (GPU(path) != SUCCESS) {
+            printf("S~witching to CPU\n");
             return 1;
         }
-        printf("Success");
-        return 0;
     }
-    else{
-        GPU(path);
+    else {
+        if (CPU(path) != SUCCESS) {
+            printf("(CPU) conversion failed\n");
+            return 1;
+        }
     }
+
+    return 0;
 }

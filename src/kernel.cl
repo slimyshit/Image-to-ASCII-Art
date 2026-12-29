@@ -21,14 +21,16 @@ float srgb_to_linear(uchar value) {
 
 float linear_to_srgb(float value) {
     value = clamp(value, 0.0f, 1.0f);
-    float c = (value <= 0.0031308f)
-        ? (12.92f * value)
-        : (1.055f * pow(value, 1.0f / 2.4f) - 0.055f);
-    
-    return round(c * 255.0);
+    float c;
+    if (value <= 0.0031308f) 
+        c = 12.92f * value;
+    else 
+        c = 1.055f * pow(value, 1.0f/2.4f) - 0.055f;
+
+    return round(c * 255.0f);
 }
 
-__kernel void grayscale(__global const unsigned char *image, __global AsciiCell *output, const int width,
+__kernel void grayscale(__global const unsigned char *image, __global AsciiCell *output, __global const float *lin_cache, const int width,
      const int height, const int sections_x, const int sections_y, const int ramp_size
 )
 {
@@ -55,9 +57,13 @@ __kernel void grayscale(__global const unsigned char *image, __global AsciiCell 
 
             int index = ((y * width) + x) * 3;
 
-            red += srgb_to_linear(image[index + 0]);
-            green += srgb_to_linear(image[index + 1]);
-            blue += srgb_to_linear(image[index + 2]);
+            //red   += srgb_to_linear(image[index + 0]);
+            //green += srgb_to_linear(image[index + 1]);
+            //blue  += srgb_to_linear(image[index + 2]);
+
+            red   += lin_cache[image[index + 0]];
+            green += lin_cache[image[index + 1]];
+            blue  += lin_cache[image[index + 2]];
         }
     }
 
@@ -67,10 +73,13 @@ __kernel void grayscale(__global const unsigned char *image, __global AsciiCell 
 
         int index = ((start_y * width) + start_x) * 3;
 
-        red = srgb_to_linear(image[index + 0]);
-        green = srgb_to_linear(image[index + 1]);
-        blue = srgb_to_linear(image[index + 2]);
+        red   = lin_cache[image[index + 0]];
+        green = lin_cache[image[index + 1]];
+        blue  = lin_cache[image[index + 2]];
 
+        //red   += srgb_to_linear(image[index + 0]);
+        //green += srgb_to_linear(image[index + 1]);
+        //blue  += srgb_to_linear(image[index + 2]);
         count = 1;
     }
 
@@ -78,20 +87,12 @@ __kernel void grayscale(__global const unsigned char *image, __global AsciiCell 
     float avg_g = green/count;
     float avg_b = blue/count;
 
-    float avg_lum = linear_to_srgb((avg_r + avg_g + avg_b) / 3.0f);
+    float avg_lum = linear_to_srgb((0.2126f * avg_r) + (0.7152f * avg_g) + (0.0722f * avg_b));
 
-    int ramp_index;
-
-    if (avg_lum < 10){
-        ramp_index = 0;
-    }
-    else{
-        ramp_index = round((avg_lum * (ramp_size - 1) / 256.0f));
-    }
-    ramp_index = clamp(ramp_index, 0, ramp_size - 1);
+    int ramp_index = (int)round(avg_lum * (ramp_size - 1) / 255.0f);
     
     __global AsciiCell *cell = &output[(section_y * sections_x) + section_x];
-    cell->char_indx = ramp_index;
+    cell->char_indx = (uchar)ramp_index;
     cell->r = (uchar)linear_to_srgb(avg_r);
     cell->g = (uchar)linear_to_srgb(avg_g);
     cell->b = (uchar)linear_to_srgb(avg_b);
@@ -109,16 +110,16 @@ __kernel void ascii_to_image(__global AsciiCell *ascii_sequence, __global uchar 
     int horizontal_section = pixels_x / advance_px;
     int vertical_section   = pixels_y / lineHeight;
 
-    ulong image_indx = ((ulong)pixels_y * (ulong)output_width + (ulong)pixels_x) * 3UL; 
-    output[image_indx + 0] = (uchar)7 ;
-    output[image_indx + 1] = (uchar)18 ;
-    output[image_indx + 2] = (uchar)15 ;
+    int image_indx = (pixels_y * output_width + pixels_x) * 3; 
+    output[image_indx + 0] = (uchar)0 ;
+    output[image_indx + 1] = (uchar)0 ;
+    output[image_indx + 2] = (uchar)0 ;
 
     AsciiCell cell = ascii_sequence[(vertical_section * sections_x) + horizontal_section];
     GpuGlyphMeta g = cache_meta[cell.char_indx];
 
     int start_x = pixels_x - (horizontal_section * advance_px);
-    int start_y = pixels_y - (vertical_section * lineHeight);
+    int start_y = pixels_y - (vertical_section   * lineHeight);
 
     int bitmap_x = start_x - g.x_offset;
     int bitmap_y = start_y - baseline - g.y_offset; 
@@ -126,9 +127,9 @@ __kernel void ascii_to_image(__global AsciiCell *ascii_sequence, __global uchar 
     if (bitmap_x >= 0 && bitmap_x < g.bitmap_width && bitmap_y >= 0 && bitmap_y < g.bitmap_height)
     {
         uchar pixel_color = cache[g.bitmap_offset + (bitmap_y * g.bitmap_width + bitmap_x)];
-        float alpha = (float)pixel_color / 255.0f;
-        output[image_indx + 0] = (uchar) (((cell.r * alpha) + (7  * (1.0f - alpha))));
-        output[image_indx + 1] = (uchar) (((cell.g * alpha) + (18 * (1.0f - alpha))));
-        output[image_indx + 2] = (uchar) (((cell.b * alpha) + (15 * (1.0f - alpha))));
+        float alpha = (float)pixel_color / 255;
+        output[image_indx + 0] = (uchar) (cell.r * alpha);
+        output[image_indx + 1] = (uchar) (cell.g * alpha);
+        output[image_indx + 2] = (uchar) (cell.b * alpha);
     }
 }

@@ -1,10 +1,29 @@
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include <math.h>
 #include "stb_image.h"
 #include "stb_image_write.h"
 #include "stb_truetype.h"
 #include "common.h"
+
+
+
+#include <time.h>
+
+static double now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+
+#define TIME_CALL(label, expr) do {        \
+    double _t0 = now_ms();                \
+    expr;                                 \
+    printf("%-22s %.3f ms\n", label, now_ms() - _t0); \
+} while (0)
+
+
 
 #define SUCCESS 0
 
@@ -13,10 +32,12 @@ char *path;
 int height, width;
 int image_section_x, image_section_y;
 
-int map_size;
-
 AsciiCell *ascii_sequence;
 unsigned char *image = NULL;
+int histogram[100] = {0};
+double min_lum = 255.0;
+double max_lum = 0.0;
+double total_lum = 0.0;
 
 double srgb_to_linear(unsigned char value)
 {
@@ -47,7 +68,7 @@ void convert_to_ascii(){
     image_section_x = (width < 300) ? width : 300;
     image_section_y = (int)round(image_section_x * ((double)height/width) * ((double)advance_px/lineHeight));
 
-    ascii_sequence = calloc((size_t)image_section_x * image_section_y, sizeof(AsciiCell));
+    ascii_sequence = malloc((size_t)image_section_x * image_section_y * sizeof(AsciiCell));
     if (ascii_sequence == NULL){
         stbi_image_free(image);
         return;
@@ -74,9 +95,12 @@ void convert_to_ascii(){
             for (int j = y0; j < y1 && j < height; j++) {
                 for (int k = x0; k < x1 && k < width; k++, count++) {
                     int index = (j * width + k) * 3;
-                    red += srgb_to_linear(image[index]);
-                    green += srgb_to_linear(image[index + 1]);
-                    blue += srgb_to_linear(image[index + 2]);
+                    //red += srgb_to_linear(image[index]);
+                    //green += srgb_to_linear(image[index + 1]);
+                    //blue += srgb_to_linear(image[index + 2]);
+                    red   += (double)linear_light[image[index + 0]];
+                    green += (double)linear_light[image[index + 1]];
+                    blue  += (double)linear_light[image[index + 2]];
                 }
             }
             
@@ -88,9 +112,13 @@ void convert_to_ascii(){
 
 
                 int index = (centre_y * width + centre_x) * 3;
-                red += srgb_to_linear(image[index]);
-                green += srgb_to_linear(image[index + 1]);
-                blue += srgb_to_linear(image[index + 2]);
+                //red += srgb_to_linear(image[index]);
+                //green += srgb_to_linear(image[index + 1]);
+                //blue += srgb_to_linear(image[index + 2]);
+                red   += (double)linear_light[image[index + 0]];
+                green += (double)linear_light[image[index + 1]];
+                blue  += (double)linear_light[image[index + 2]];
+                
                 count = 1;
             }
 
@@ -100,15 +128,14 @@ void convert_to_ascii(){
             double avg_b = blue/count;
 
             // Calculate perceived luminance from the cell's average RGB
-            //double lum = linear_to_srgb(((2126 * avg_r) + (7152 * avg_g) + (722 * avg_b)) / 10000);
-            double lum = linear_to_srgb((avg_r + avg_g + avg_b) / 3.0);
-            int map_idx;
-            if (lum < 10){
-                map_idx = 0;
-            }
-            else {
-                map_idx = round((lum * (map_size - 1)) / 256);
-            }
+            double lum = linear_to_srgb((0.2126 * avg_r) + (0.7152 * avg_g) + (0.0722 * avg_b));
+            //double lum = linear_to_srgb((avg_r + avg_g + avg_b) / 3.0);
+            if (lum < min_lum) min_lum = lum;
+            if (lum > max_lum) max_lum = lum;
+
+            total_lum += lum;
+            int map_idx = (int)llround((lum * (ramp_size - 1)) / 255.0);
+            histogram[map_idx]++;
             
             AsciiCell *cell = &ascii_sequence[(row * image_section_x) + col];
             cell->char_indx = (uint8_t)map_idx;
@@ -124,9 +151,9 @@ void convert_to_image(uint8_t *ascii_image, int output_height, int output_width)
     for(int x = 0; x < output_height; x++){
         for(int y = 0; y < output_width; y++){
             int idkx = (x * output_width + y) * 3;
-            ascii_image[idkx] = (uint8_t)7;
-            ascii_image[idkx + 1] = (uint8_t)18;
-            ascii_image[idkx + 2] = (uint8_t)15;
+            ascii_image[idkx + 0] = (uint8_t)0;//7
+            ascii_image[idkx + 1] = (uint8_t)0;//18
+            ascii_image[idkx + 2] = (uint8_t)0;//15
         }
     }
 
@@ -142,21 +169,27 @@ void convert_to_image(uint8_t *ascii_image, int output_height, int output_width)
             int glyph_x = pos_x + g.x_offset;
             int glyph_y = baseline + g.y_offset;
 
-            for (int y = 0; y < g.bitmap_height; y++) {
-                for (int x = 0; x < g.bitmap_width; x++) {
+            int clamp_y = g.bitmap_height;
+            int clamp_x = g.bitmap_width;
+
+            if (glyph_x + g.bitmap_width > output_width) clamp_x = output_width - glyph_x;
+            if (glyph_y + g.bitmap_height > output_height) clamp_y = output_height - glyph_y;
+
+            for (int y = 0; y < clamp_y; y++) {
+                for (int x = 0; x < clamp_x; x++) {
                     int dest_x = glyph_x + x;
                     int dest_y = glyph_y + y;
-                    if (dest_x >= 0 && dest_x < output_width && dest_y >= 0 && dest_y < output_height) {
-                        int image_index = (dest_y * output_width + dest_x) * 3;
-                        uint8_t pixel_color = g.bitmap[y * g.bitmap_width + x];
-                        if (pixel_color == 0) continue;
+                        
+                    int image_index = (dest_y * output_width + dest_x) * 3;
 
-                        double alpha = pixel_color / 255.0;
+                    uint8_t pixel_color = g.bitmap[y * g.bitmap_width + x];
+                    if (pixel_color == 0) continue;
 
-                        ascii_image[image_index + 0] = (uint8_t) (cell.r * alpha) + (7 * (1.0 - alpha));
-                        ascii_image[image_index + 1] = (uint8_t) (cell.g * alpha) + (18 * (1.0 - alpha));
-                        ascii_image[image_index + 2] = (uint8_t) (cell.b * alpha) + (15 * (1.0 - alpha));
-                    }
+                    float alpha = (float)pixel_color / 255;
+
+                    ascii_image[image_index + 0] = (uint8_t) (cell.r * alpha);
+                    ascii_image[image_index + 1] = (uint8_t) (cell.g * alpha);
+                    ascii_image[image_index + 2] = (uint8_t) (cell.b * alpha);
                 }
             }
         }
@@ -165,19 +198,18 @@ void convert_to_image(uint8_t *ascii_image, int output_height, int output_width)
     }
 }
 
-int CPU(char *source){
+/*int CPU(char *source){  
     path = source;
-    map_size = strlen(ramp);
 
     int status = load_image(&image, path, &width, &height);
     if (status != SUCCESS){
-        printf("Failed to load image");
+        printf("Failed to load image\n");
         return 1;
     }
 
     status = load_font(&font, &font_buffer);
     if (status != SUCCESS){
-        printf("Failed to load font");
+        printf("Failed to load font\n");
         return 1;
     }
 
@@ -185,7 +217,7 @@ int CPU(char *source){
 
     // caches bitmaps of ascii character ramp
     cache_ramp(ramp, &cache, font, scale);
-
+    cache_srgb_to_linear();
     //image to ascii
     convert_to_ascii();
 
@@ -195,7 +227,7 @@ int CPU(char *source){
     int output_width = (int)round(advance_px * image_section_x);
 
     //allocate memory for new image/ ascii image
-    uint8_t *ascii_image = calloc((size_t)output_height * output_width * 3, sizeof(uint8_t));
+    uint8_t *ascii_image = malloc((size_t)output_height * output_width * 3 * sizeof(uint8_t));
     if (ascii_image == NULL) {
         printf("Failed to create ascii image");
         return 1;
@@ -203,15 +235,62 @@ int CPU(char *source){
 
     //ascii to image
     convert_to_image(ascii_image, output_height, output_width);
-    
+    const char *new_path = get_new_path(path);
     //save
     write_in_txt(ramp, ascii_sequence, image_section_x, image_section_y);
-    save_as_png((const char* )get_new_path(path), output_width, output_height, ascii_image);
+    save_as_png(new_path, output_width, output_height, ascii_image);
 
     //free memory
-    free_cache(cache, map_size);
+    free_cache(cache, ramp_size);
     free(ascii_sequence);
     free(ascii_image);
     free(font_buffer);
+    free((char *)new_path);
+    free(linear_light);
     return 0;
-}   
+}*/
+
+int CPU(char *source) {
+    path = source;
+    ramp_size = strlen(ramp);
+    int status;
+    TIME_CALL("load_image",         status = load_image(&image, path, &width, &height));
+    if (status != SUCCESS) { printf("Failed to load image"); return 1; }
+
+    TIME_CALL("load_font",          status = load_font(&font, &font_buffer));
+    if (status != SUCCESS) { printf("Failed to load font"); return 1; }
+
+    TIME_CALL("get_font_dimensions", get_font_dimensions(font, &baseline, &lineHeight, &advance_px, &scale));
+    TIME_CALL("cache_ramp",         cache_ramp(ramp, &cache, font, scale));
+
+    cache_srgb_to_linear();
+    TIME_CALL("convert_to_ascii",   convert_to_ascii());
+
+    int output_height = (int)round(lineHeight * image_section_y);
+    int output_width  = (int)round(advance_px * image_section_x);
+
+    uint8_t *ascii_image = malloc((size_t)output_height * output_width * 3 * sizeof(uint8_t));
+    if (ascii_image == NULL) { printf("Failed to create ascii image"); return 1; }
+
+    TIME_CALL("convert_to_image",   convert_to_image(ascii_image, output_height, output_width));
+
+    const char *new_path;
+    TIME_CALL("get_new_path",       new_path = get_new_path(path));
+    TIME_CALL("write_in_txt",       write_in_txt(ramp, ascii_sequence, image_section_x, image_section_y));
+    TIME_CALL("save_as_png",        save_as_png(new_path, output_width, output_height, ascii_image));
+
+    TIME_CALL("free_cache",         free_cache(cache, ramp_size));
+    free(ascii_sequence);
+    free(ascii_image);
+    free(font_buffer);
+    free((char *)new_path);
+
+    for (int i = 0; i < ramp_size; i++) {
+        printf("%c: %d\n", ramp[i], histogram[i]);
+    }
+    printf("Minimum luminance: %.2f\n", min_lum);
+    printf("Maximum luminance: %.2f\n", max_lum);
+    printf("Average luminance: %.2f\n",
+       total_lum / (image_section_x * image_section_y));
+    return 0;
+}

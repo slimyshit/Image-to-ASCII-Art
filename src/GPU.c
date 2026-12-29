@@ -29,6 +29,7 @@ cl_mem ascii_map;
 cl_mem output_image;
 cl_mem bitmap_meta;
 cl_mem bitmap;
+cl_mem linear_cache;
 
 cl_program program;
 
@@ -153,45 +154,6 @@ int load_image_to_buffer(char *source){
     return 0;
 }
 
-int check_for_devices(){
-    cl_uint platform_count;
-    if ((clGetPlatformIDs(0, NULL, &platform_count)) != CL_SUCCESS || platform_count == 0){
-        printf("No platform available\n");
-        return 1;
-    }
-
-    cl_platform_id platforms[platform_count];
-    if ((clGetPlatformIDs(platform_count, platforms, NULL)) != CL_SUCCESS){
-        printf("Couldn't get platform names\n");
-        return 1;
-    }
-
-    cl_uint num_device = 0;
-    cl_device_id *device = NULL;
-
-    for (int i = 0; i < (int)platform_count; i++){
-        cl_int status = clGetDeviceIDs(platforms[i], CL_DEVICE_TYPE_GPU, 0, NULL, &num_device);
-
-        if (status != CL_SUCCESS || num_device == 0) continue;
-
-        device = malloc(sizeof(cl_device_id) * num_device);
-        clGetDeviceIDs(platforms[i], CL_DEVICE_TYPE_GPU, num_device, device, NULL);
-        
-        break;
-    }
-
-    if (num_device == 0){
-        printf("No GPU detected, returning to CPU conversion\n");
-        free(device);
-        return 2;
-    }
-    else {
-        printf("GPU detected, continuing with GPU conversion\n");
-    }   
-    free(device);
-    return 0;
-}
-
 int initialise_ascii_map(){
     cl_int status;
     size_t buffer_size = (size_t)image_horizontal_sections * (size_t)image_vertical_sections * sizeof(AsciiCell);
@@ -299,11 +261,12 @@ int select_kernel(char *kernel_name){
 void kernel_grayscale_args(){
     clSetKernelArg(kernel, 0, sizeof(cl_mem), &original_image);
     clSetKernelArg(kernel, 1, sizeof(cl_mem), &ascii_map);
-    clSetKernelArg(kernel, 2, sizeof(int), &image_width);
-    clSetKernelArg(kernel, 3, sizeof(int), &image_height);
-    clSetKernelArg(kernel, 4, sizeof(int), &image_horizontal_sections);
-    clSetKernelArg(kernel, 5, sizeof(int), &image_vertical_sections);
-    clSetKernelArg(kernel, 6, sizeof(int), &ramp_size);
+    clSetKernelArg(kernel, 2, sizeof(cl_mem), &linear_cache);
+    clSetKernelArg(kernel, 3, sizeof(int), &image_width);
+    clSetKernelArg(kernel, 4, sizeof(int), &image_height);
+    clSetKernelArg(kernel, 5, sizeof(int), &image_horizontal_sections);
+    clSetKernelArg(kernel, 6, sizeof(int), &image_vertical_sections);
+    clSetKernelArg(kernel, 7, sizeof(int), &ramp_size);
 
 }
 
@@ -437,6 +400,19 @@ int ready_output_buffer() {
     return 0;
 }
 
+int prepare_linear_cache() {
+    if (cache_srgb_to_linear() != SUCCESS) return 1;
+
+    cl_int status;
+    size_t cache_size = sizeof(float) * 256;
+    linear_cache = clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR, cache_size, linear_light, &status);
+    if (status != CL_SUCCESS) {
+        printf("Failed to create buffer for linear_cache in prepare_linear_cache\n");
+        return 1;
+    }
+    return 0;
+}
+
 void cleanup_opencl() {
     if (kernel) {
         clReleaseKernel(kernel);
@@ -466,6 +442,10 @@ void cleanup_opencl() {
         clReleaseMemObject(bitmap_meta);
         bitmap_meta = NULL;
     }
+    if (linear_cache) {
+        clReleaseMemObject(linear_cache);
+        linear_cache = NULL;
+    }
     if (command_queue) {
         clFlush(command_queue);
         clFinish(command_queue);
@@ -479,7 +459,6 @@ void cleanup_opencl() {
 
     free(devices);
     devices = NULL;
-    device_count = 0;
 
     free(kernel_code);
     kernel_code = NULL;
@@ -487,10 +466,12 @@ void cleanup_opencl() {
     free(cache);
     free(font_buffer);
     free(final_image);
+    free(linear_light);
 }
 
 int GPU(char *source){
     int status = 1;
+    ramp_size = strlen(ramp);
 
     if (Initialize_OpenCL() != SUCCESS) goto cleanup;
     if (load_image_to_buffer(source) != SUCCESS) goto cleanup;
@@ -509,12 +490,13 @@ int GPU(char *source){
     work_items_size[1] = image_vertical_sections;
 
     if (select_kernel("grayscale") != SUCCESS) goto cleanup;
+    if (prepare_linear_cache() != SUCCESS) goto cleanup;
 
     kernel_grayscale_args();
 
     if (Enqueue_Kernel() != SUCCESS) goto cleanup;
 
-    cache_ramp(ramp, &cache, font, scale);
+    if (cache_ramp(ramp, &cache, font, scale) != SUCCESS) goto cleanup;
     
     if (prepare_glyph_cache() != SUCCESS) goto cleanup;
 

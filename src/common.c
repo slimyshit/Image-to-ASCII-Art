@@ -17,9 +17,12 @@ int lineHeight = 0;
 int advance_px = 0;
 float scale = 0.0f;
 
-char *ramp = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
-int ramp_size = 70;
+//char *ramp = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
+//char *ramp = " `.'-,_~:\"^;!/\\*|<>+r)(?c][%vlLzxt}{fi1JYjCnuoIwakXh$mZ8qpU#db0O&QW@MB";
+char *ramp = " .,:;!*+?c%Lztf1jnoIakhm80QW@MB";
+int ramp_size = 0;
 
+float *linear_light = NULL;
 CachedGlyph *cache = NULL;
 
 int load_image(unsigned char **destination, char *path, int *width, int *height){
@@ -78,26 +81,44 @@ void get_font_dimensions(stbtt_fontinfo font, int *baseline, int *lineHeight, in
     stbtt_GetFontVMetrics(&font, &ascent, &descent, &lineGap);
 
     *scale = stbtt_ScaleForPixelHeight(&font, 32);
-    *baseline = (int)round(ascent * (*scale));
-    *lineHeight = (int)round((ascent - descent) * (*scale));
+    *baseline = (int)(ascent * (*scale));
+    *lineHeight = (int)((ascent - descent) * (*scale));
 
     int advance, leftBearing;
     stbtt_GetCodepointHMetrics(&font, '@', &advance, &leftBearing);
-    *advance_px = (int)round(advance * (*scale));
+    *advance_px = (int)(advance * (*scale));
 }
 
-void cache_ramp(const char *ramp, CachedGlyph **destination, stbtt_fontinfo font, float scale){
+int cache_ramp(const char *ramp, CachedGlyph **destination, stbtt_fontinfo font, float scale){
     // caches the glyphs of ramp/ascii_map
-    CachedGlyph *cache = calloc(strlen(ramp), sizeof(CachedGlyph));
-
-    if (cache == NULL){
-        return;
+    CachedGlyph *cache = malloc(strlen(ramp) * sizeof(CachedGlyph));
+    if (cache == NULL) {
+        printf("Failed to allocate memory for cache in cache_ramp\n");
+        return 1;
     }
 
-    for (size_t m = 0; m < strlen(ramp); m++) {
+    for (int m = 0; m < ramp_size; m++) {
         cache[m].bitmap = stbtt_GetCodepointBitmap( &font, scale, scale, (unsigned char)ramp[m], &cache[m].bitmap_width, &cache[m].bitmap_height, &cache[m].x_offset, &cache[m].y_offset);
     }
     *destination = cache;
+    return 0;
+}
+
+int cache_srgb_to_linear() {
+    linear_light = malloc(256 * sizeof(double));
+    if (!linear_light) {
+        printf("Failed to allocate memory for linear_light in cache_srgb_to_linear\n");
+        return 1;
+    }
+
+    for (int value = 0; value < 256; value++) {
+        float c = value / 255.0;
+        if (c <= 0.04045)
+            linear_light[value] = c / 12.92;
+        else
+            linear_light[value] = pow((c + 0.055) / 1.055, 2.4);
+    }
+    return 0;
 }
 
 char *get_new_path(const char *path)
@@ -138,7 +159,7 @@ char *get_new_path(const char *path)
     return new_path;
 }
 
-void free_cache(CachedGlyph *Source, int ramp_size){
+    void free_cache(CachedGlyph *Source, int ramp_size){
     //Free cached bitmaps
     for (int m = 0; m < ramp_size; m++) {
         if (Source[m].bitmap != NULL) {
@@ -166,5 +187,7 @@ int write_in_txt(char *ramp, AsciiCell *ascii_sequence, int image_section_x, int
 }
 
 void save_as_png(char const *path, int w, int h, uint8_t *image){
+    stbi_write_png_compression_level = 0;
+    stbi_write_force_png_filter = 0;
     stbi_write_png(path, w, h, 3, image, w * 3);
 }
